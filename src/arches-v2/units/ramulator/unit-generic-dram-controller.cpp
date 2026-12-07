@@ -58,6 +58,10 @@ class GenericDRAMControllerA final : public IDRAMController, public Implementati
 
 
   public:
+    // Count data commands at the modeled DRAM interface, excluding forwarded reads.
+    uint64_t issued_reads = 0;
+    uint64_t issued_writes = 0;
+
     void init() override {
       m_wr_low_watermark =  param<float>("wr_low_watermark").desc("Threshold for switching back to read mode.").default_val(0.2f);
       m_wr_high_watermark = param<float>("wr_high_watermark").desc("Threshold for switching to write mode.").default_val(0.8f);
@@ -251,10 +255,11 @@ class GenericDRAMControllerA final : public IDRAMController, public Implementati
         // If we are issuing the last command, set depart clock cycle and move the request to the pending queue
         if (req_it->command == req_it->final_command) {
           if (req_it->type_id == Request::Type::Read) {
+            ++issued_reads;
             req_it->depart = m_clk + m_dram->m_read_latency;
             pending.push_back(*req_it);
           } else if (req_it->type_id == Request::Type::Write) {
-            // TODO: Add code to update statistics
+            ++issued_writes;
           }
           buffer->remove(req_it);
         } else {

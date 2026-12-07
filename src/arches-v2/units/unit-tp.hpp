@@ -45,6 +45,9 @@ protected:
 
 		uint8_t float_regs_pending[32];
 		uint8_t int_regs_pending[32];
+		bool waiting_for_barrier{ false };
+		uint pending_operations{0}; // Memory responses and SFU completions, including x0 destinations.
+		bool exit_reported{false};
 
 		ISA::RISCV::Instruction instr;
 		ISA::RISCV::InstructionInfo instr_info;
@@ -83,6 +86,7 @@ public:
 	void reset() override;
 	void set_entry_point(uint64_t entry_point);
 
+
 protected:
 	enum class DecodePhase : uint8_t
 	{
@@ -96,6 +100,7 @@ protected:
 	virtual uint8_t _check_dependancies(uint thread_id);
 	virtual void _set_dependancies(uint thread_id);
 	void _process_load_return(const MemoryReturn& ret);
+	void _retire_halted_thread(uint thread_id);
 	void _clear_register_pending(uint thread_id, ISA::RISCV::DstReg dst);
 	void _log_instruction_issue(uint thread_id);
 

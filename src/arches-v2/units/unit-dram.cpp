@@ -1,4 +1,4 @@
-	#include "unit-dram.hpp"
+#include "unit-dram.hpp"
 
 namespace Arches { namespace Units {
 
@@ -8,6 +8,8 @@ UnitDRAMRamulator::UnitDRAMRamulator(Configuration config) : UnitMainMemoryBase(
 	_request_network(config.num_ports, config.num_controllers * 2, 1 << 13), _return_network(config.num_controllers * 2, config.num_ports), _partition_mask(config.partition_stride)
 {
 	YAML::Node yaml = Ramulator::Config::parse_config_file(config.config_path, {});
+	if(yaml["MemorySystem"]["DRAM"]["impl"].as<std::string>() == "GDDR6A")
+		transaction_bytes = 16 * yaml["MemorySystem"]["DRAM"]["org"]["channel_width"].as<uint>(16) / 8;
 
 	_controllers.resize(config.num_controllers, config.latency);
 	for(uint i = 0; i < config.num_controllers; ++i)
@@ -23,6 +25,27 @@ UnitDRAMRamulator::UnitDRAMRamulator(Configuration config) : UnitMainMemoryBase(
 	}
 
 	_clock_ratio = config.clock_ratio;
+}
+
+// Sample after simulation; no controller or cache state is modified.
+std::pair<uint64_t, uint64_t> UnitDRAMRamulator::issued_data_bytes() const
+{
+	uint64_t reads = 0, writes = 0;
+	if(transaction_bytes == 0) return {0, 0};
+	for(const auto& controller : _controllers)
+	{
+		auto* memory = controller.ramulator2_memorysystem;
+		auto* dram = memory->get_ifce<Ramulator::IDRAM>();
+		for(int channel = 0; channel < dram->get_level_size("channel"); ++channel)
+		{
+			auto* controller_interface = memory->get_ifce<Ramulator::IDRAMController>("Channel " + std::to_string(channel));
+			auto* model = dynamic_cast<Ramulator::GenericDRAMControllerA*>(controller_interface);
+			if(!model) throw std::runtime_error("DRAM command counters require GenericA");
+			reads += model->issued_reads;
+			writes += model->issued_writes;
+		}
+	}
+	return {reads * transaction_bytes, writes * transaction_bytes};
 }
 
 UnitDRAMRamulator::~UnitDRAMRamulator() /*override*/
@@ -108,6 +131,7 @@ bool UnitDRAMRamulator::_load(const MemoryRequest& request, uint channel_index)
 		if(_row_map[request.paddr & ~0x1fff]++ == 0) log.unique_rows++;
 	}
 
+	else _free_return_ids.push(return_id);
 	return enqueue_success;
 }
 
@@ -125,6 +149,19 @@ bool UnitDRAMRamulator::_store(const MemoryRequest& request, uint channel_index)
 	if (enqueue_success)
 	{
 		std::memcpy(&_data_u8[request.paddr], request.data, request.size);
+		if(request.flags.kernel_store) simulator->pending_kernel_stores--;
+		if(request.flags.writeback)
+		{
+			// Acknowledge backing-data visibility, not DRAM timing completion.
+			// L2 may now fetch an evicted sector without seeing the old bytes.
+			uint id;
+			if(_free_return_ids.empty()) { id = (uint)_returns.size(); _returns.emplace_back(); }
+			else { id = _free_return_ids.top(); _free_return_ids.pop(); }
+			_returns[id] = MemoryReturn(request);
+			_returns[id].size = 0;
+			_controllers[channel_index].return_queue.push({_current_cycle, id});
+			++_pending_requests;
+		}
 		log.stores++;
 		log.bytes_written += request.size;
 	}

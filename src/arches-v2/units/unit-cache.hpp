@@ -14,7 +14,9 @@ public:
 	{
 		uint level{0};
 		
-		bool miss_alloc{false};
+		bool lazy_fetch_on_read{false};
+		uint dirty_threshold_percent{0};
+		bool miss_alloc{false}; // L1 placement policy; write-back L2 always allocates on fill.
 		bool block_prefetch{false};
 		UnitCacheBase::Policy policy{UnitCacheBase::Policy::LRU};
 
@@ -56,6 +58,11 @@ public:
 
 	void clock_rise() override;
 	void clock_fall() override;
+	void reset() override
+	{
+		_invalidation_requested.store(0);
+		_invalidation_completed.store(0);
+	}
 
 	bool request_port_write_valid(uint port_index) override;
 	void write_request(const MemoryRequest& request) override;
@@ -64,7 +71,25 @@ public:
 	const MemoryReturn& peek_return(uint port_index) override;
 	const MemoryReturn read_return(uint port_index) override;
 
+	// L1 only: stop speculation, drain demand requests and fills, discard clean
+	// global copies, then acknowledge. L2 retains the authoritative dirty data.
+	void request_barrier_invalidation(uint64_t epoch) { _assert(_level == 1); _invalidation_requested.store(epoch); }
+	bool barrier_invalidation_done(uint64_t epoch) const { return _invalidation_completed.load() == epoch; }
+	// Sample on clock fall, after L2 acknowledgments were consumed on rise.
+	bool stores_drained() const { return _pending_stores.load() == 0; }
+	// Untimed host readback after simulation: overlay resident L2 data on DRAM.
+	void direct_read(uint8_t* data, uint size, paddr_t addr, const UnitMainMemoryBase& memory);
+
+
 protected:
+	std::atomic_uint _pending_requests{0};
+	std::atomic_uint _pending_stores{0}; // L1 stores awaiting visibility acknowledgments from L2.
+	std::atomic<uint64_t> _invalidation_requested{0};
+	std::atomic<uint64_t> _invalidation_completed{0};
+	void _process_barrier_invalidation();
+	bool _busy{false};
+	void _update_busy();
+
 	struct Bank
 	{
 		//request path (per bank)
@@ -77,6 +102,11 @@ protected:
 	struct MSHR //Miss Status Handling Register
 	{
 		std::queue<MemoryRequest> subentries;
+		// L2 retains the fill here while replaying loads/stores in sector order.
+		uint8_t data[CACHE_SECTOR_SIZE]{};
+		uint32_t valid_mask{0};
+		bool fill_pending{false}, dirty{false};
+		uint64_t store_stamp{0};
 		MSHR() = default;
 	};
 
@@ -105,6 +135,16 @@ protected:
 	uint _num_subentries;
 	bool _block_prefetch;
 	bool _miss_alloc;
+	bool _lazy_fetch_on_read;
+	uint _dirty_way_threshold{0}, _clean_cursor{0};
+	uint64_t _store_clock{0};
+	std::vector<uint64_t> _store_stamps;
+	std::set<uint> _dirty_sets; // At most one retry per set; visit one per cycle.
+	std::map<paddr_t, uint8_t*> _cleaning;
+	void _dirty_resident(paddr_t addr, uint64_t stamp);
+	void _clean_set();
+	bool _cleaning_set(paddr_t addr) const;
+
 
 	uint _get_bank(paddr_t addr)
 	{
@@ -114,6 +154,14 @@ protected:
 	void _recive_return();
 	void _recive_request();
 	void _send_request();
+	bool _accept_l2_request(Slice& slice, Bank& bank, const MemoryRequest& request);
+	void _replay_l2_mshrs(Slice& slice);
+	bool _commit_l2_access(Bank& bank, const MemoryRequest& request, uint8_t* data, bool& dirty, uint32_t& valid_mask);
+	void _allocate_l2_block(paddr_t addr, Slice& slice);
+	void _request_l2_fill(Slice& slice, paddr_t addr, MSHR& mshr);
+	struct PartialWriteback { MemoryRequest request; uint32_t valid_mask; };
+	std::map<paddr_t, PartialWriteback> _partial_writebacks;
+	std::set<paddr_t> _writebacks; // Block re-fetch until DRAM acknowledges the victim.
 
 	virtual UnitMemoryBase* _get_mem_higher(paddr_t addr) { return _mem_highers[0]; }
 
@@ -121,7 +169,7 @@ public:
 	class Log
 	{
 	public:
-		const static uint NUM_COUNTERS = 10;
+		const static uint NUM_COUNTERS = 26;
 		union
 		{
 			struct
@@ -135,6 +183,11 @@ public:
 				uint64_t tag_array_access;
 				uint64_t data_array_reads;
 				uint64_t data_array_writes;
+				uint64_t load_hits, load_misses, load_merged;
+				uint64_t store_hits, store_misses, store_merged;
+				uint64_t dirty_writeback_sectors, dirty_writeback_bytes;
+				uint64_t store_no_fill_allocations, incomplete_demand_fills, partial_eviction_fills;
+				uint64_t proactive_operations, proactive_bytes, eviction_bytes, partial_cleaning_fills, cleaning_stalls, max_dirty_ways;
 			};
 			uint64_t counters[NUM_COUNTERS];
 		};
@@ -153,8 +206,10 @@ public:
 
 		void accumulate(const Log& other)
 		{
+			uint64_t maximum = std::max(max_dirty_ways, other.max_dirty_ways);
 			for(uint i = 0; i < NUM_COUNTERS; ++i)
 				counters[i] += other.counters[i];
+			max_dirty_ways = maximum;
 
 			for(auto& a : other.profile_counters)
 				profile_counters[a.first] += a.second;
@@ -183,7 +238,7 @@ public:
 		void print_short(cycles_t cycles, uint units = 1)
 		{
 			uint64_t total = get_total();
-			printf("Hits/Half/Misses: %3.1f%%/%3.1f%%/%3.1f%%\n", 100.0 * hits / total, 100.0 * half_misses / total, 100.0 * total);
+			printf("Hits/Half/Misses: %3.1f%%/%3.1f%%/%3.1f%%\n", 100.0 * hits / total, 100.0 * half_misses / total, 100.0 * misses / total);
 		}
 
 		float print_power(PowerConfig power_config, float time_delta, uint units = 1)

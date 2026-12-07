@@ -81,6 +81,10 @@ private:
 	std::map<paddr_t, uint> _row_map;
 
 public:
+	cycles_t memory_cycles() const { return _current_cycle; }
+	double timing_period_ns() const { return _controllers.front().ramulator2_memorysystem->get_tCK(); }
+	uint transaction_bytes{0}; // GDDR6A bytes per issued data command; zero if unknown.
+	std::pair<uint64_t, uint64_t> issued_data_bytes() const;
 	UnitDRAMRamulator(Configuration config);
 	virtual ~UnitDRAMRamulator() override;
 
@@ -100,7 +104,7 @@ public:
 	class Log
 	{
 	public:
-		const static uint NUM_COUNTERS = 8;
+		const static uint NUM_COUNTERS = 6;
 		union
 		{
 			struct
@@ -139,7 +143,7 @@ public:
 			printf("\n");
 			printf("Unique Loads: %lld\n", unique_loads / units);
 			printf("Unique Rows: %lld\n", unique_rows / units);
-			printf("Unique Loads/Row: %lld\n", unique_loads / unique_rows);
+			printf("Unique Loads/Row: %lld\n", unique_rows ? unique_loads / unique_rows : 0);
 		}
 	}
 	log;

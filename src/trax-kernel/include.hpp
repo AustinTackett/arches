@@ -17,12 +17,21 @@ typedef rtm::HE2CWBVH CWBVH;
 
 struct TRaXKernelArgs
 {
+	rtm::vec3* pixel_normals;
+	float* pixel_depth;
+	rtm::vec3* pixel_albedo;
+	rtm::vec3* pixel_noisy;
 	uint32_t framebuffer_width;
 	uint32_t framebuffer_height;
 	uint32_t framebuffer_size;
+	uint32_t num_workers;
+	uint32_t workers_per_tile;
+	uint64_t* grid_counter;
 	uint32_t* framebuffer;
 
 	bool pregen_rays;
+	uint32_t denoise;
+	uint32_t cache_benchmark;
 
 	rtm::Camera camera;
 	rtm::vec3 light_dir;
@@ -42,3 +51,5 @@ struct TRaXKernelArgs
 	uint* material_indices;
 	rtm::Material* materials;
 };
+
+void run_cache_benchmark(const TRaXKernelArgs& args);

@@ -34,6 +34,50 @@ void reset_fchthrd()
 }
 #endif
 
+
+#ifdef __riscv
+inline void trax_block_barrier()
+{
+    asm volatile(".insn i 0xb, 7, x0, x0, 2" ::: "memory");
+}
+inline uint64_t trax_atomic_add(uint64_t* address, uint64_t value)
+{
+    uint64_t old;
+    asm volatile("amoadd.d %0, %2, (%1)" : "=r"(old) : "r"(address), "r"(value) : "memory");
+    return old;
+}
+inline uint64_t trax_load_l2(const uint64_t* address)
+{
+    uint64_t value;
+    asm volatile(".insn i 0xb, 2, %0, %1, 0" : "=r"(value) : "r"(address) : "memory");
+    return value;
+}
+inline uint32_t trax_block_id()
+{
+    uint64_t value;
+    asm volatile(".insn i 0xb, 3, %0, x0, 0" : "=r"(value));
+    return uint32_t(value);
+}
+inline uint32_t trax_local_thread_id()
+{
+    uint64_t value;
+    asm volatile(".insn i 0xb, 3, %0, x0, 1" : "=r"(value));
+    return uint32_t(value);
+}
+inline void trax_grid_barrier(uint64_t* counter, uint32_t block_count)
+{
+    trax_block_barrier();
+    if(trax_local_thread_id() == 0)
+    {
+        constexpr uint64_t sense = uint64_t{1} << 63;
+        const uint64_t increment = trax_block_id() == 0 ? sense - (block_count - 1) : 1;
+        const uint64_t previous = trax_atomic_add(counter, increment) & sense;
+        while((trax_load_l2(counter) & sense) == previous) {}
+    }
+    trax_block_barrier();
+}
+#endif
+
 inline void ebreak()
 {
 	#ifdef __riscv

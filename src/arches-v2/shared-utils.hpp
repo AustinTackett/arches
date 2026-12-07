@@ -220,6 +220,12 @@ public:
 		//Arch
 		set_param("arch-name", "TRaX");
 		set_param("max-rays", 128);
+		set_param("l2-total-bytes", 0);
+		set_param("l2-dirty-threshold", -1);
+		set_param("l2-lazy-fetch", -1); // -1: preset, 0: fetch-on-write, 1: lazy fetch.
+		set_param("tile-count", 0);
+		set_param("denoise", 1);
+		set_param("cache-benchmark", 0); // 0: original, 1: render, 2: render+denoise
 
 		//Workload
 		set_param("dataset-dir", "./datasets");

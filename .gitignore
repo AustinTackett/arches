@@ -11,6 +11,10 @@ datasets
 [Bb]uild*
 venv
 
+# Generated documents and temporary rendering files
+/output/
+/tmp/
+
 ## log info
 *_log.txt
 *_err.txt
@@ -18,6 +22,7 @@ venv
 *.dat
 
 # User-specific files
+/.clangd
 *.rsuser
 *.suo
 *.user
@@ -419,7 +424,13 @@ FodyWeavers.xsd
 *.png
 
 out/
-
 datasets/
-
 ext/
+
+# Generated cache benchmark files
+/benchmarks/cache/results/
+/src/trax-kernel/riscv/kernel
+/src/trax-kernel/riscv/kernel.dump
+/tests/build/
+/trax_log.txt
+/cache-output.ppm

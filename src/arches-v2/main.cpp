@@ -6,138 +6,10 @@
 #include "trax-kernel/include.hpp"
 #include "trax-kernel/intersect.hpp"
 #include "units/unit-texture.hpp"
+#include "isa/trax.hpp"
+#include "../../benchmarks/cache/reference.hpp"
 
 namespace Arches {
-
-namespace ISA {
-namespace RISCV {
-namespace TRaX {
-
-//see the opcode map for details
-const static InstructionInfo isa_custom0_000_imm[8] =
-{
-	InstructionInfo(0x0, "fchthrd", InstrType::CUSTOM0, Encoding::U, RegFile::INT, MEM_REQ_DECL
-	{
-		MemoryRequest req;
-		req.type = MemoryRequest::Type::LOAD;
-		req.size = sizeof(uint32_t);
-		req.dst.push(DstReg(instr.rd, RegType::UINT32).u9, 9);
-		req.vaddr = 0x0ull;
-		return req;
-	}),
-	InstructionInfo(0x1, "boxisect", InstrType::CUSTOM1, Encoding::U, RegFile::FLOAT, EXEC_DECL
-	{
-		Register32 * fr = unit->float_regs->registers;
-
-		rtm::Ray ray;
-		rtm::vec3 inv_d;
-		ray.o.x = fr[0].f32;
-		ray.o.y = fr[1].f32;
-		ray.o.z = fr[2].f32;
-		ray.t_min = fr[3].f32;
-		inv_d.x = fr[4].f32;
-		inv_d.y = fr[5].f32;
-		inv_d.z = fr[6].f32;
-		ray.t_max = fr[7].f32;
-
-		rtm::AABB aabb;
-		aabb.min.x = fr[8].f32;
-		aabb.min.y = fr[9].f32;
-		aabb.min.z = fr[10].f32;
-		aabb.max.x = fr[11].f32;
-		aabb.max.y = fr[12].f32;
-		aabb.max.z = fr[13].f32;
-
-		unit->float_regs->registers[instr.u.rd].f32 = rtm::intersect(aabb, ray, inv_d);
-	}),
-	InstructionInfo(0x2, "triisect", InstrType::CUSTOM2, Encoding::U, RegFile::FLOAT, EXEC_DECL
-	{
-		Register32 * fr = unit->float_regs->registers;
-
-		rtm::Ray ray;
-		ray.o.x = fr[0].f32;
-		ray.o.y = fr[1].f32;
-		ray.o.z = fr[2].f32;
-		ray.t_min = fr[3].f32;
-		ray.d.x = fr[4].f32;
-		ray.d.y = fr[5].f32;
-		ray.d.z = fr[6].f32;
-		ray.t_max = fr[7].f32;
-
-		rtm::Triangle tri;
-		tri.vrts[0].x = fr[8].f32;
-		tri.vrts[0].y = fr[9].f32;
-		tri.vrts[0].z = fr[10].f32;
-		tri.vrts[1].x = fr[11].f32;
-		tri.vrts[1].y = fr[12].f32;
-		tri.vrts[1].z = fr[13].f32;
-		tri.vrts[2].x = fr[14].f32;
-		tri.vrts[2].y = fr[15].f32;
-		tri.vrts[2].z = fr[16].f32;
-
-		rtm::Hit hit;
-		hit.t = fr[17].f32;
-		hit.bc[0] = fr[18].f32;
-		hit.bc[1] = fr[19].f32;
-		hit.id = fr[20].u32;
-
-		rtm::intersect(tri, ray, hit);
-
-		fr[17].f32 = hit.t;
-		fr[18].f32 = hit.bc[0];
-		fr[19].f32 = hit.bc[1];
-		fr[20].u32 = hit.id;
-	}),
-};
-
-const static InstructionInfo isa_custom0_funct3[8] =
-{
-	InstructionInfo(0x0, META_DECL{return isa_custom0_000_imm[instr.u.imm_31_12 >> 3]; }),
-	InstructionInfo(0x1, IMPL_NONE),
-	InstructionInfo(0x2, IMPL_NONE),
-	InstructionInfo(0x3, IMPL_NONE),
-	InstructionInfo(0x4, IMPL_NONE),
-	InstructionInfo(0x5, "traceray", InstrType::CUSTOM7, Encoding::I, RegFile::FLOAT, MEM_REQ_DECL
-	{
-		MemoryRequest mem_req;
-		mem_req.type = MemoryRequest::Type::STORE;
-		mem_req.size = sizeof(rtm::Ray);
-		mem_req.dst.push(DstReg(instr.rd, RegType::FLOAT32).u9, 9);
-		mem_req.vaddr = 0xdeadbeefull;
-
-		Register32* fr = unit->float_regs->registers;
-		for(uint i = 0; i < sizeof(rtm::Ray) / sizeof(float); ++i)
-			((float*)mem_req.data)[i] = fr[instr.i.rs1 + i].f32;
-
-		return mem_req;
-	}),
-	InstructionInfo(0x6, "sample2d", InstrType::CUSTOM3, Encoding::I, RegFile::FLOAT, MEM_REQ_DECL
-	{
-		Register32* fr = unit->float_regs->registers;
-
-		MemoryRequest mem_req;
-		mem_req.type = MemoryRequest::Type::STORE;
-		mem_req.size = 8;
-		mem_req.dst.push(DstReg(instr.rd, RegType::FLOAT32).u9, 9);
-		mem_req.vaddr = fr[instr.i.rs1].u32;
-
-		((float*)mem_req.data)[0] = fr[instr.i.rs1 + 1].f32;
-		((float*)mem_req.data)[1] = fr[instr.i.rs1 + 2].f32;
-
-		//fr[instr.i.rd + 0].f32 = fr[instr.i.rs1 + 1].f32;
-		//fr[instr.i.rd + 1].f32 = fr[instr.i.rs1 + 2].f32;
-		//fr[instr.i.rd + 2].f32 = 0.5f;
-		//fr[instr.i.rd + 3].f32 = 1.0f;
-
-		return mem_req;
-	}),
-};
-
-const static InstructionInfo custom0(CUSTOM_OPCODE0, META_DECL{return isa_custom0_funct3[instr.i.funct3]; });
-
-}
-}
-}
 
 namespace TRaX {
 
@@ -147,7 +19,7 @@ typedef Units::UnitCache UnitL1Cache;
 typedef rtm::FTB PrimBlocks;
 typedef Units::TRaX::UnitRTCore<rtm::CWBVH::Node, PrimBlocks> UnitRTCore;
 
-static TRaXKernelArgs initilize_buffers(Units::UnitMainMemoryBase** drams, const Units::UnitCrossbar& xbar, paddr_t& heap_address, const SimulationConfig& sim_config, uint page_size)
+static TRaXKernelArgs initilize_buffers(Units::UnitMainMemoryBase** drams, const Units::UnitCrossbar& xbar, paddr_t& heap_address, const SimulationConfig& sim_config, uint page_size, uint num_workers)
 {
 	std::string scene_name = sim_config.get_string("scene-name");
 	std::string project_folder = get_project_folder_path();
@@ -155,12 +27,44 @@ static TRaXKernelArgs initilize_buffers(Units::UnitMainMemoryBase** drams, const
 	std::string cache_folder = sim_config.get_string("dataset-dir") + "/cache/";
 
 	TRaXKernelArgs args{};
+	args.num_workers = num_workers;
 	args.framebuffer_width = sim_config.get_int("framebuffer-width");
 	args.framebuffer_height = sim_config.get_int("framebuffer-height");
 	args.framebuffer_size = args.framebuffer_width * args.framebuffer_height;
 	heap_address = align_to(page_size, heap_address);
 	args.framebuffer = reinterpret_cast<uint32_t*>(heap_address);
 	heap_address += args.framebuffer_size * sizeof(uint32_t);
+	auto allocate_buffer = [&](size_t bytes) -> paddr_t
+	{
+		heap_address = align_to(256, heap_address);
+		paddr_t address = heap_address;
+		heap_address += bytes;
+		return address;
+	};
+	args.pixel_normals = reinterpret_cast<rtm::vec3*>(allocate_buffer(args.framebuffer_size * sizeof(rtm::vec3)));
+	args.pixel_depth = reinterpret_cast<float*>(allocate_buffer(args.framebuffer_size * sizeof(float)));
+	args.pixel_albedo = reinterpret_cast<rtm::vec3*>(allocate_buffer(args.framebuffer_size * sizeof(rtm::vec3)));
+	args.pixel_noisy = reinterpret_cast<rtm::vec3*>(allocate_buffer(args.framebuffer_size * sizeof(rtm::vec3)));
+
+	static_assert(sizeof(rtm::vec3) == 12 && alignof(rtm::vec3) == 4, "Packed float3 required");
+	const int benchmark = sim_config.get_int("cache-benchmark");
+	args.cache_benchmark = benchmark;
+	args.denoise = benchmark ? benchmark == 2 : sim_config.get_int("denoise");
+	if(args.denoise > 1) throw std::runtime_error("Denoise must be 0 or 1");
+	if(benchmark)
+	{
+		if(heap_address > (256ull << 20)) throw std::runtime_error("Benchmark exceeds simulated address space");
+		// Match CUDA's zeroed allocations, outside the measurement window.
+		std::vector<uint8_t> zero(args.framebuffer_size * 12, 0);
+		for(auto buffer : {std::make_pair((paddr_t)args.framebuffer, 4u),
+			std::make_pair((paddr_t)args.pixel_normals, 12u), std::make_pair((paddr_t)args.pixel_depth, 4u),
+			std::make_pair((paddr_t)args.pixel_albedo, 12u), std::make_pair((paddr_t)args.pixel_noisy, 12u)})
+		{
+			paddr_t address = buffer.first;
+			write_array(drams, xbar, 256, zero.data(), args.framebuffer_size * buffer.second, address);
+		}
+		return args;
+	}
 
 	args.pregen_rays = sim_config.get_int("pregen-rays");
 	uint pregen_bounce = sim_config.get_int("pregen-bounce");
@@ -219,14 +123,15 @@ static TRaXKernelArgs initilize_buffers(Units::UnitMainMemoryBase** drams, const
 	for(uint32_t i = 0; i < mesh.materials.size(); ++i)
 		mesh.materials[i].albedo_texture.texels = nullptr;  // to not free device memory textures
 
-	size_t temp = TRAX_KERNEL_ARGS_ADDRESS;
-	write_array(drams, xbar, 256, (uint8_t*)&args, sizeof(TRaXKernelArgs), temp);
 	return args;
 }
 
 static void run_sim_trax(SimulationConfig& sim_config)
 {
 	std::string project_folder_path = get_project_folder_path();
+
+	const char* hardware_preset = "Legacy TRaX";
+	bool laptop_4060 = false;
 
 #if 0 //RTX 4090 ish
 	//Compute
@@ -350,8 +255,21 @@ static void run_sim_trax(SimulationConfig& sim_config)
 	rtc_config.max_rays = 128;
 	rtc_config.num_cache_ports = 4;
 
-#elif 1 //Turing spec
-#if 1 //RTX 2080
+#elif 1 //RTX 4060 Laptop / Turing configurations
+#if 1 //RTX 4060 Laptop-inspired TRaX (set to 0 to select Turing below)
+	hardware_preset = "RTX 4060 Laptop-inspired TRaX";
+	laptop_4060 = true;
+	double core_clock = 1890.0e6;
+	uint num_threads = 8;
+	uint num_tps = 64;
+	uint num_tms = 24;
+	uint64_t stack_size = 1024;
+
+	double dram_clock = 4000.0e6;
+	uint num_partitions = 4;
+	uint partition_stride = 1 << 12;
+#elif 1 //RTX 2080
+	hardware_preset = "RTX 2080-inspired TRaX";
 	double core_clock = 1515.0e6;
 	uint num_threads = 8;
 	uint num_tps = 64;
@@ -362,6 +280,7 @@ static void run_sim_trax(SimulationConfig& sim_config)
 	uint num_partitions = 8;
 	uint partition_stride = 1 << 12;
 #else //RTX 2060
+	hardware_preset = "RTX 2060-inspired TRaX";
 	double core_clock = 1365.0e6;
 	uint num_threads = 1;
 	uint num_tps = 64;
@@ -375,8 +294,9 @@ static void run_sim_trax(SimulationConfig& sim_config)
 
 	//DRAM
 	UnitDRAM::Configuration dram_config;
-	dram_config.config_path = project_folder_path + "build/src/arches-v2/config-files/gddr6_14000_config.yaml";
-	dram_config.size = 1ull << 30; //1GB
+	dram_config.config_path = project_folder_path + "build/src/arches-v2/config-files/" +
+		(laptop_4060 ? "gddr6_16000_config.yaml" : "gddr6_14000_config.yaml");
+	dram_config.size = laptop_4060 ? (2ull << 30) : (1ull << 30);
 	dram_config.clock_ratio = dram_clock / core_clock;
 	dram_config.latency = 92;
 
@@ -384,7 +304,7 @@ static void run_sim_trax(SimulationConfig& sim_config)
 	UnitL2Cache::Configuration l2_config;
 	l2_config.level = 2;
 	l2_config.miss_alloc = true;
-	l2_config.size = 512 << 10;
+	l2_config.size = laptop_4060 ? (32u << 20) / num_partitions : (512u << 10);
 	l2_config.associativity = 16;
 	l2_config.num_slices = 4;
 	l2_config.crossbar_width = l2_config.num_slices;
@@ -404,7 +324,7 @@ static void run_sim_trax(SimulationConfig& sim_config)
 	UnitL1Cache::Configuration l1d_config;
 	l1d_config.level = 1;
 	l1d_config.miss_alloc = true;
-	l1d_config.size = 64 << 10;
+	l1d_config.size = laptop_4060 ? (96u << 10) : (64u << 10);
 	l1d_config.associativity = 32;
 	l1d_config.num_banks = 16;
 	l1d_config.crossbar_width = l1d_config.num_banks;
@@ -474,9 +394,50 @@ static void run_sim_trax(SimulationConfig& sim_config)
 	UnitL1Cache::PowerConfig l1d_power_config;
 #endif
 
+
+	l2_config.lazy_fetch_on_read = laptop_4060;
+	const int dirty_threshold = sim_config.get_int("l2-dirty-threshold");
+	if(dirty_threshold < -1 || dirty_threshold > 100) throw std::runtime_error("Invalid L2 dirty threshold");
+	l2_config.dirty_threshold_percent = dirty_threshold < 0 ? (laptop_4060 ? 50 : 0) : dirty_threshold;
+	const int lazy_fetch = sim_config.get_int("l2-lazy-fetch");
+	if(lazy_fetch < -1 || lazy_fetch > 1) throw std::runtime_error("Invalid L2 lazy-fetch override");
+	if(lazy_fetch >= 0) l2_config.lazy_fetch_on_read = lazy_fetch != 0;
+	const int requested_l2 = sim_config.get_int("l2-total-bytes");
+	const int requested_tiles = sim_config.get_int("tile-count");
+	const int benchmark = sim_config.get_int("cache-benchmark");
+	if(requested_l2 < 0 || requested_tiles < 0 || benchmark < 0 || benchmark > 2 ||
+		sim_config.get_int("framebuffer-width") <= 0 || sim_config.get_int("framebuffer-height") <= 0)
+		throw std::runtime_error("Invalid benchmark dimensions/configuration");
+	if(requested_l2) {
+		const uint quantum = num_partitions * l2_config.block_size * l2_config.associativity;
+		if(requested_l2 % quantum) throw std::runtime_error("L2 capacity must contain whole sets per partition");
+		l2_config.size = requested_l2 / num_partitions;
+	}
+	if(requested_tiles) num_tms = requested_tiles;
+	// Set indexing uses division/modulo, so 96 KiB / (128 B * 32 ways) = 24 sets is valid.
+	if(l1d_config.size % (l1d_config.block_size * l1d_config.associativity) ||
+		(l1d_config.size / l1d_config.block_size) % l1d_config.num_banks)
+		throw std::runtime_error("L1 capacity must contain whole sets and balanced banks");
+	printf("L2 write allocation: %s\n", l2_config.lazy_fetch_on_read ? "lazy fetch-on-read" : "fetch-on-write");
+	const uint dram_bus_bits = num_partitions * 2 * 16; // Two x16 channels per GDDR6 device.
+	const double dram_data_rate = dram_clock * 4; // Existing Arches bandwidth convention.
+	printf("L2 dirty threshold: %u%% (trigger %u dirty ways; target %u)\n", l2_config.dirty_threshold_percent, (l2_config.associativity * l2_config.dirty_threshold_percent + 99) / 100, l2_config.dirty_threshold_percent ? (l2_config.associativity * l2_config.dirty_threshold_percent + 99) / 100 - 1 : 0);
+	printf("Hardware preset: %s (architectural approximation)\n", hardware_preset);
+	printf("Core: %.0f MHz; tiles: %u; processors/tile: %u; threads/processor: %u; workers/tile: %u\n",
+		core_clock / 1e6, num_tms, num_tps, num_threads, num_tps * num_threads);
+	printf("L2: %u bytes total, %u partitions, %u bytes/partition; L1: %u bytes/tile\n",
+		l2_config.size * num_partitions, num_partitions, l2_config.size, l1d_config.size);
+	printf("Modeled DRAM: %u bits; nominal data rate: %.0f Gbps; nominal bandwidth: %.0f GB/s\n",
+		dram_bus_bits, dram_data_rate / 1e9, dram_data_rate * dram_bus_bits / 8e9);
+	// GDDR6A derives tCK from rate/8: 16 GT/s gives 500 ps (2 GHz).
+	// UnitDRAM ticks it at dram_clock (4 GHz here), without applying YAML clock_ratio.
+	// The tick rate and preset tCK differ; DRAM timing is unvalidated.
+	if(laptop_4060) printf("Timing assumption: Arches ticks DRAM at %.0f MHz; preset tCK implies %.0f MHz; not cycle accurate.\n",
+		dram_clock / 1e6, dram_data_rate / 8e6);
 	ELF elf(project_folder_path + "src/trax-kernel/riscv/kernel");
 
 	ISA::RISCV::InstructionTypeNameDatabase::get_instance()[ISA::RISCV::InstrType::CUSTOM0] = "FCHTHRD";
+	ISA::RISCV::InstructionTypeNameDatabase::get_instance()[ISA::RISCV::InstrType::CUSTOM8] = "BLOCK_BARRIER";
 	ISA::RISCV::InstructionTypeNameDatabase::get_instance()[ISA::RISCV::InstrType::CUSTOM1] = "BOXISECT";
 	ISA::RISCV::InstructionTypeNameDatabase::get_instance()[ISA::RISCV::InstrType::CUSTOM2] = "TRIISECT";
 	ISA::RISCV::InstructionTypeNameDatabase::get_instance()[ISA::RISCV::InstrType::CUSTOM3] = "SAMPLE2D";
@@ -496,6 +457,7 @@ static void run_sim_trax(SimulationConfig& sim_config)
 	std::vector<std::vector<Units::UnitSFU*>> sfu_lists; sfu_lists.reserve(num_tms);
 	std::vector<std::vector<Units::UnitMemoryBase*>> mem_lists; mem_lists.reserve(num_tms);
 
+	// UnitBase requires aligned new/delete; CRT debug-placement _new does not provide it.
 	//construct memory partitions
 	std::vector<UnitDRAM*> drams;
 	std::vector<UnitL2Cache*> l2s;
@@ -503,12 +465,12 @@ static void run_sim_trax(SimulationConfig& sim_config)
 	l2_config.num_ports = l2_config.num_slices;
 	for(uint i = 0; i < num_partitions; ++i)
 	{
-		drams.push_back(_new UnitDRAM(dram_config));
+		drams.push_back(new UnitDRAM(dram_config));
 		simulator.register_unit(drams.back());
 
 		l2_config.mem_higher_port = 0;
 		l2_config.mem_highers = {drams.back()};
-		l2s.push_back(_new UnitL2Cache(l2_config));
+		l2s.push_back(new UnitL2Cache(l2_config));
 		simulator.register_unit(l2s.back());
 		simulator.new_unit_group();
 
@@ -527,8 +489,20 @@ static void run_sim_trax(SimulationConfig& sim_config)
 	for(uint addr = 0; addr < heap_address; addr += partition_stride)
 		drams[xbar.get_partition(addr)]->direct_write(vec_mem.data() + addr, partition_stride, xbar.strip_partition_bits(addr));
 
-	TRaXKernelArgs kernel_args = initilize_buffers((Units::UnitMainMemoryBase**)drams.data(), xbar, heap_address, sim_config, partition_stride);
+	TRaXKernelArgs kernel_args = initilize_buffers((Units::UnitMainMemoryBase**)drams.data(), xbar, heap_address, sim_config, partition_stride, num_tms * num_tps * num_threads);
+	// Private runtime storage for the leaders' L2 fetch-add/poll protocol.
+	uint8_t grid_barrier_storage[CACHE_BLOCK_SIZE]{};
+	paddr_t grid_barrier_address = (paddr_t)write_array((Units::UnitMainMemoryBase**)drams.data(), xbar,
+		CACHE_BLOCK_SIZE, grid_barrier_storage, sizeof(grid_barrier_storage), heap_address);
+    kernel_args.grid_counter = reinterpret_cast<uint64_t*>(grid_barrier_address);
+    kernel_args.workers_per_tile = num_tps * num_threads;
+    if(!num_tms || !kernel_args.workers_per_tile || kernel_args.num_workers / kernel_args.workers_per_tile != num_tms)
+        throw std::runtime_error("Invalid resident launch dimensions");
+    paddr_t argument_address = TRAX_KERNEL_ARGS_ADDRESS;
+    write_array((Units::UnitMainMemoryBase**)drams.data(), xbar, 256, (uint8_t*)&kernel_args, sizeof(kernel_args), argument_address);
 	heap_address = align_to(partition_stride, heap_address);
+	if(heap_address > vec_mem.size())
+		throw std::runtime_error("Kernel buffers exceed the 256 MiB simulated address space");
 
 	for(uint addr = 0; addr < (256 << 20); addr += partition_stride)
 		drams[xbar.get_partition(addr)]->direct_read(vec_mem.data() + addr, partition_stride, xbar.strip_partition_bits(addr));
@@ -571,33 +545,36 @@ static void run_sim_trax(SimulationConfig& sim_config)
 		unit_table[(uint)ISA::RISCV::InstrType::LOAD] = l1ds.back();
 		unit_table[(uint)ISA::RISCV::InstrType::STORE] = l1ds.back();
 
-		thread_schedulers.push_back(_new  Units::UnitThreadScheduler(num_tps, tm_index, &atomic_regs, 32));
+		// Reserve 32 work indices per tile to amortize shared allocator requests.
+		thread_schedulers.push_back(new Units::UnitThreadScheduler(num_tps, tm_index, &atomic_regs, 32, num_threads, *l1ds.back()));
 		simulator.register_unit(thread_schedulers.back());
 		mem_list.push_back(thread_schedulers.back());
 		unit_table[(uint)ISA::RISCV::InstrType::CUSTOM0] = thread_schedulers.back();
+		unit_table[(uint)ISA::RISCV::InstrType::CUSTOM8] = thread_schedulers.back();
+		unit_table[(uint)ISA::RISCV::InstrType::ATOMIC] = l1ds.back();
 
-		//sfu_list.push_back(_new Units::UnitSFU(num_tps_per_tm, 2, 1, num_tps_per_tm));
+		//sfu_list.push_back(new Units::UnitSFU(num_tps_per_tm, 2, 1, num_tps_per_tm));
 		//simulator.register_unit(sfu_list.back());
 		//unit_table[(uint)ISA::RISCV::InstrType::FADD] = sfu_list.back();
 		//unit_table[(uint)ISA::RISCV::InstrType::FMUL] = sfu_list.back();
 		//unit_table[(uint)ISA::RISCV::InstrType::FFMAD] = sfu_list.back();
 
-		sfu_list.push_back(_new Units::UnitSFU(num_tps / 8, 1, 1, num_tps));
+		sfu_list.push_back(new Units::UnitSFU(num_tps / 8, 1, 1, num_tps));
 		simulator.register_unit(sfu_list.back());
 		unit_table[(uint)ISA::RISCV::InstrType::IMUL] = sfu_list.back();
 		unit_table[(uint)ISA::RISCV::InstrType::IDIV] = sfu_list.back();
 
-		sfu_list.push_back(_new Units::UnitSFU(num_tps / 16, 6, 1, num_tps));
+		sfu_list.push_back(new Units::UnitSFU(num_tps / 16, 6, 1, num_tps));
 		simulator.register_unit(sfu_list.back());
 		unit_table[(uint)ISA::RISCV::InstrType::FDIV] = sfu_list.back();
 		unit_table[(uint)ISA::RISCV::InstrType::FSQRT] = sfu_list.back();
 
 	#if TRAX_USE_HARDWARE_INTERSECTORS
-		sfu_list.push_back(_new Units::UnitSFU(2, 3, 1, num_tps_per_tm));
+		sfu_list.push_back(new Units::UnitSFU(2, 3, 1, num_tps_per_tm));
 		simulator.register_unit(sfu_list.back());
 		unit_table[(uint)ISA::RISCV::InstrType::CUSTOM1] = sfu_list.back();
 
-		sfu_list.push_back(_new Units::UnitSFU(1, 22, 8, num_tps_per_tm));
+		sfu_list.push_back(new Units::UnitSFU(1, 22, 8, num_tps_per_tm));
 		simulator.register_unit(sfu_list.back());
 		unit_table[(uint)ISA::RISCV::InstrType::CUSTOM2] = sfu_list.back();
 	#endif
@@ -614,7 +591,7 @@ static void run_sim_trax(SimulationConfig& sim_config)
 		tu_config.cache_port = num_tps + 1;
 		tu_config.cheat_mem = vec_mem.data();
 
-		tus.push_back(_new  Units::UnitTexture(tu_config));
+		tus.push_back(new Units::UnitTexture(tu_config));
 		simulator.register_unit(tus.back());
 		mem_list.push_back(tus.back());
 		unit_table[(uint)ISA::RISCV::InstrType::CUSTOM3] = tus.back();
@@ -627,7 +604,7 @@ static void run_sim_trax(SimulationConfig& sim_config)
 		rtc_config.cache_port = num_tps;
 		rtc_config.cache_port_stride = num_tps / l1d_config.num_banks;
 
-		rtcs.push_back(_new  UnitRTCore(rtc_config));
+		rtcs.push_back(new UnitRTCore(rtc_config));
 		simulator.register_unit(rtcs.back());
 		mem_list.push_back(rtcs.back());
 		unit_table[(uint)ISA::RISCV::InstrType::CUSTOM7] = rtcs.back();
@@ -655,9 +632,9 @@ static void run_sim_trax(SimulationConfig& sim_config)
 		simulator.new_unit_group();
 	}
 
+	// One launched persistent group per supplied tile; unlisted tiles do not join.
+
 	printf("Starting TRaX\n");
-	for(auto& tp : tps)
-		tp->set_entry_point(elf.elf_header->e_entry.u64);
 
 	//master logs
 	UnitDRAM::Log dram_log;
@@ -672,7 +649,7 @@ static void run_sim_trax(SimulationConfig& sim_config)
 	float delta_s = delta / core_clock;
 	float delta_ns = delta_s * 1e9;
 	float delta_dram_cycles = delta_s * dram_clock;
-	float peak_dram_bandwidth = dram_clock / core_clock * num_partitions * 4 * 32 / 8;
+	float peak_dram_bandwidth = dram_data_rate / core_clock * dram_bus_bits / 8;
 	float peak_l2_bandwidth = num_partitions * l2_config.num_slices * MemoryRequest::MAX_SIZE;
 	float peak_l1d_bandwidth = num_tms * l1d_config.num_banks * MemoryRequest::MAX_SIZE;
 
@@ -680,7 +657,7 @@ static void run_sim_trax(SimulationConfig& sim_config)
 	//peak_l2_bandwidth = 32 * num_tms / 2;
 
 	auto start = std::chrono::high_resolution_clock::now();
-	simulator.execute(delta, [&]() -> void
+	auto interval_logger = [&]() -> void
 	{
 		UnitDRAM::Log dram_delta_log = delta_log(dram_log, drams);
 		UnitL2Cache::Log l2_delta_log = delta_log(l2_log, l2s);
@@ -692,7 +669,10 @@ static void run_sim_trax(SimulationConfig& sim_config)
 
 		printf("                            \n");
 		printf("Cycle: %lld                 \n", simulator.current_cycle);
-		printf("Threads Launched: %d        \n", atomic_regs.iregs[0]);
+		printf("Fetch counter (current pass): %u; resident threads: %u\n",
+			atomic_regs.iregs[0], kernel_args.num_workers);
+		printf("DRAM write requests accepted: %llu; kernel stores awaiting L2: %u\n",
+			static_cast<unsigned long long>(dram_log.stores), simulator.pending_kernel_stores.load());
 		printf("Simulation rate: %.2f KHz\n", simulator.current_cycle / simulation_time / 1000.0);
 		printf("                            \n");
 		printf("DRAM Read: %8.1f GB/s  (%.2f%%)\n", (float)dram_delta_log.bytes_read / delta_ns, 100.0f * dram_delta_log.bytes_read / delta / peak_dram_bandwidth);
@@ -710,18 +690,77 @@ static void run_sim_trax(SimulationConfig& sim_config)
 		printf("                            \n");
 		
 		tu_delta_log.print(delta, tus.size());
+		fflush(stdout);
 		
-		if(!rtcs.empty())
-		{
-			printf("MRays/s: %.0f\n\n", rtc_delta_log.rays / delta_ns * 1000.0);
-			rtc_delta_log.print(rtcs.size());
-		}
-	});
+
+	};
+
+	printf("Launching %s\n", benchmark == 1 ? "procedural render" :
+		benchmark == 2 ? "procedural render -> grid barrier -> denoise" :
+		(kernel_args.denoise ? "ray tracing -> grid barrier -> denoise" : "ray tracing"));
+	for(auto* tp : tps) tp->set_entry_point(elf.elf_header->e_entry.u64);
+	simulator.execute(delta, interval_logger);
+	for(auto* tp : tps) tp_log.accumulate(tp->log);
 
 	auto stop = std::chrono::high_resolution_clock::now();
 
+	delta_log(dram_log, drams);
+	delta_log(l2_log, l2s);
+
+	// Host readback must include dirty L2 sectors; a barrier does not flush them.
 	for(uint addr = 0; addr < (256 << 20); addr += partition_stride)
-		drams[xbar.get_partition(addr)]->direct_read(vec_mem.data() + addr, partition_stride, xbar.strip_partition_bits(addr));
+		l2s[xbar.get_partition(addr)]->direct_read(vec_mem.data() + addr, partition_stride,
+			xbar.strip_partition_bits(addr), *drams[xbar.get_partition(addr)]);
+
+	if(benchmark)
+	{
+		cachebench::HostBuffers expected(kernel_args.framebuffer_width, kernel_args.framebuffer_height);
+		expected.reference(benchmark == 2);
+		cachebench::Args actual{
+			reinterpret_cast<cachebench::Vec*>(vec_mem.data()+(size_t)kernel_args.pixel_normals),
+			reinterpret_cast<float*>(vec_mem.data()+(size_t)kernel_args.pixel_depth),
+			reinterpret_cast<cachebench::Vec*>(vec_mem.data()+(size_t)kernel_args.pixel_albedo),
+			reinterpret_cast<cachebench::Vec*>(vec_mem.data()+(size_t)kernel_args.pixel_noisy),
+			kernel_args.framebuffer_width, kernel_args.framebuffer_height, kernel_args.framebuffer_size,
+			reinterpret_cast<uint32_t*>(vec_mem.data()+(size_t)kernel_args.framebuffer)};
+		unsigned mismatches = cachebench::compare(actual, expected.args,
+			kernel_args.framebuffer_width == 32 && kernel_args.framebuffer_height == 32);
+		cachebench::write_png("arches.png", actual);
+		uint64_t bus_reads = 0, bus_writes = 0;
+		bool bus_known = true;
+		for(auto* dram : drams)
+		{
+			const auto [reads, writes] = dram->issued_data_bytes();
+			bus_reads += reads;
+			bus_writes += writes;
+			bus_known &= dram->transaction_bytes != 0;
+		}
+		const double pixels = kernel_args.framebuffer_size;
+        printf("Allocated pixel buffers: %llu bytes\n", (unsigned long long)(kernel_args.framebuffer_size *
+            (sizeof(*kernel_args.pixel_normals) + sizeof(*kernel_args.pixel_depth) + sizeof(*kernel_args.pixel_albedo) + sizeof(*kernel_args.pixel_noisy) + sizeof(*kernel_args.framebuffer))));
+		printf("\nCache benchmark: %u x %u, %s\n", kernel_args.framebuffer_width,
+			kernel_args.framebuffer_height, benchmark == 1 ? "render" : "render + denoise");
+		printf("L2 capacity: %u bytes; tiles: %u\n", l2_config.size * num_partitions, num_tms);
+		printf("DRAM read payload bytes: %llu\n", (unsigned long long)dram_log.bytes_read);
+		printf("DRAM write payload bytes: %llu\n", (unsigned long long)dram_log.bytes_written);
+		if(bus_known)
+		{
+			printf("DRAM issued read bytes: %llu (%.3f bytes/pixel)\n", (unsigned long long)bus_reads, bus_reads / pixels);
+			printf("DRAM issued write bytes: %llu (%.3f bytes/pixel)\n", (unsigned long long)bus_writes, bus_writes / pixels);
+		}
+		else printf("DRAM issued bytes: unavailable for this DRAM model\n");
+		printf("L2 load requests (hit/miss/merged): %llu / %llu / %llu\n",
+			(unsigned long long)l2_log.load_hits, (unsigned long long)l2_log.load_misses, (unsigned long long)l2_log.load_merged);
+		printf("L2 store requests (hit/miss/merged): %llu / %llu / %llu\n",
+			(unsigned long long)l2_log.store_hits, (unsigned long long)l2_log.store_misses, (unsigned long long)l2_log.store_merged);
+		printf("L2 no-fill store allocations / incomplete demand fills / partial eviction fills: %llu / %llu / %llu\n",
+			(unsigned long long)l2_log.store_no_fill_allocations, (unsigned long long)l2_log.incomplete_demand_fills, (unsigned long long)l2_log.partial_eviction_fills);
+		printf("L2 proactive operations: %llu; proactive bytes: %llu; eviction bytes: %llu; partial cleaning fills: %llu; cleaning stalls: %llu; max dirty ways: %llu\n", l2_log.proactive_operations, l2_log.proactive_bytes, l2_log.eviction_bytes, l2_log.partial_cleaning_fills, l2_log.cleaning_stalls, l2_log.max_dirty_ways);
+		printf("L2 dirty writeback bytes: %llu\n", (unsigned long long)l2_log.dirty_writeback_bytes);
+		printf("Simulated cycles: %llu\n", (unsigned long long)simulator.current_cycle);
+		printf("Pixel mismatches: %u\n", mismatches);
+		if(mismatches) throw std::runtime_error("Cache benchmark CPU reference mismatch");
+	}
 
 	//if(serialize_l2)
 	//	for(uint i = 0; i < num_partitions; ++i)
@@ -762,10 +801,9 @@ static void run_sim_trax(SimulationConfig& sim_config)
 	tu_log.print(frame_cycles, tus.size());
 
 	print_header("TP");
-	delta_log(tp_log, tps);
 	tp_log.print(tps.size());
 
-	if(!rtcs.empty())
+	if(rtc_log.rays > 0)
 	{
 		print_header("RT Core");
 		delta_log(rtc_log, rtcs);
@@ -778,22 +816,23 @@ static void run_sim_trax(SimulationConfig& sim_config)
 	printf("Cycles: %lld\n", simulator.current_cycle);
 	printf("Clock rate: %.0f MHz\n", core_clock / 1'000'000.0);
 	printf("Frame time: %.3g ms\n", frame_time * 1000.0);
-	if(!rtcs.empty()) printf("MRays/s: %.0f\n", rtc_log.rays / frame_time / 1'000'000.0);
-	else              printf("MRays/s: %.0f\n", kernel_args.framebuffer_size / frame_time / 1'000'000.0);
+	printf("MPixels/s: %.0f\n", kernel_args.framebuffer_size / frame_time / 1'000'000.0);
 
 	print_header("Power Summary");
 	printf("Energy: %.2f mJ\n", total_power * frame_time * 1000.0);
 	printf("Power: %.2f W\n", total_power);
-	if(!rtcs.empty()) printf("MRays/J: %.2f\n", rtc_log.rays / total_energy / 1'000'000.0);
-	else              printf("MRays/J: %.2f\n", kernel_args.framebuffer_size / total_energy / 1'000'000.0);
+	printf("MPixels/J: %.2f\n", kernel_args.framebuffer_size / total_energy / 1'000'000.0);
 
 	print_header("Simulation Summary");
 	printf("Simulation rate: %.2f KHz\n", simulator.current_cycle / simulation_time / 1000.0);
 	printf("Simulation time: %.0f s\n", simulation_time);
 	printf("MSIPS: %.2f\n", simulator.current_cycle * tps.size() / simulation_time / 1'000'000.0);
 
-	stbi_flip_vertically_on_write(true);
-	stbi_write_png("out.png", (int)kernel_args.framebuffer_width, (int)kernel_args.framebuffer_height, 4, vec_mem.data() + (size_t)kernel_args.framebuffer, 0);
+	if(!benchmark)
+	{
+		stbi_flip_vertically_on_write(true);
+		stbi_write_png("out.png", (int)kernel_args.framebuffer_width, (int)kernel_args.framebuffer_height, 4, vec_mem.data() + (size_t)kernel_args.framebuffer, 0);
+	}
 
 	for(auto& tp : tps) delete tp;
 	for(auto& sfu : sfus) delete sfu;

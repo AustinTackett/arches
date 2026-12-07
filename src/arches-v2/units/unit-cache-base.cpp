@@ -34,6 +34,7 @@ UnitCacheBase::~UnitCacheBase()
 
 void UnitCacheBase::serialize(std::string file_path)
 {
+	if(!_valid_masks.empty()) throw std::runtime_error("Lazy-fetch cache snapshots are unsupported");
 	std::ofstream file_stream(file_path, std::ios::binary);
 	file_stream.write((char*)_tag_array.data(), sizeof(BlockMetaData) * _tag_array.size());
 	//file_stream.write((char*)_data_array.data(), _data_array.size());
@@ -44,6 +45,7 @@ void UnitCacheBase::serialize(std::string file_path)
 
 bool UnitCacheBase::deserialize(std::string file_path, const UnitMainMemoryBase& main_mem)
 {
+	if(!_valid_masks.empty()) throw std::runtime_error("Lazy-fetch cache snapshots are unsupported");
 	printf("Loading cache: %s\n", file_path.c_str());
 
 	bool succeeded = false;
@@ -120,7 +122,7 @@ uint8_t* UnitCacheBase::_read_sector(paddr_t sector_addr)
 }
 
 //writes data to block and updates valid bit
-uint8_t* UnitCacheBase::_write_sector(paddr_t sector_addr, const uint8_t* data, bool set_dirty)
+uint8_t* UnitCacheBase::_write_sector(paddr_t sector_addr, const uint8_t* data, bool set_dirty, uint32_t valid_mask)
 {
 	_assert(data);
 	uint64_t tag = _get_tag(sector_addr);
@@ -135,6 +137,7 @@ uint8_t* UnitCacheBase::_write_sector(paddr_t sector_addr, const uint8_t* data, 
 		{
 			_tag_array[i].valid |= 0x1ull << sector_index;
 			if(set_dirty) _tag_array[i].dirty |= 0x1ull << sector_index;
+			if(!_valid_masks.empty()) _valid_masks[i * (_block_size / _sector_size) + sector_index] = valid_mask;
 			std::memcpy(_data_array.data() + i * _block_size + sector_index * _sector_size, data, _sector_size);
 			return &_data_array[i * _block_size + sector_index * _sector_size];
 		}
@@ -191,6 +194,9 @@ UnitCacheBase::Victim UnitCacheBase::_allocate_block(paddr_t block_addr)
 		victim.data = _data_array.data() + replacement_index * _block_size;
 		victim.dirty = _tag_array[replacement_index].dirty;
 		victim.valid = _tag_array[replacement_index].valid;
+		if(!_valid_masks.empty())
+			for(uint sector = 0; sector < _block_size / _sector_size; ++sector)
+				victim.valid_masks[sector] = _valid_masks[replacement_index * (_block_size / _sector_size) + sector];
 	}
 
 	//update lru
@@ -206,9 +212,24 @@ UnitCacheBase::Victim UnitCacheBase::_allocate_block(paddr_t block_addr)
 		_tag_array[replacement_index].tag = tag;
 		_tag_array[replacement_index].valid = 0;
 		_tag_array[replacement_index].dirty = 0;
+		if(!_valid_masks.empty())
+			for(uint sector = 0; sector < _block_size / _sector_size; ++sector)
+				_valid_masks[replacement_index * (_block_size / _sector_size) + sector] = 0;
 	}
 
 	return victim;
+}
+
+bool UnitCacheBase::_take_sector(uint8_t* data)
+{
+	const size_t offset = data - _data_array.data();
+	auto& tag = _tag_array[offset / _block_size];
+	const uint bit = 1u << ((offset % _block_size) / _sector_size);
+	const bool dirty = (tag.dirty & bit) != 0;
+	tag.valid &= ~bit;
+	tag.dirty &= ~bit;
+	if(!_valid_masks.empty()) _valid_masks[offset / _sector_size] = 0;
+	return dirty;
 }
 
 }}

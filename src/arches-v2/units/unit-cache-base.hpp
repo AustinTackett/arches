@@ -1,4 +1,5 @@
 #pragma once 
+
 #include "stdafx.hpp"
 
 #include "unit-main-memory-base.hpp"
@@ -40,6 +41,7 @@ protected:
 		uint8_t* data{nullptr};
 		uint8_t dirty{0x0};
 		uint8_t valid{0x0};
+		uint32_t valid_masks[4]{~0u, ~0u, ~0u, ~0u};
 	};
 
 	uint _hash;
@@ -50,8 +52,15 @@ protected:
 	std::vector<BlockMetaData, AlignmentAllocator<BlockMetaData, 64>> _tag_array;
 	std::vector<uint8_t, AlignmentAllocator<uint8_t, 64>> _data_array;
 
+	std::vector<uint32_t> _valid_masks; // Allocated only for lazy-fetch L2.
+	uint32_t _sector_mask(const uint8_t* data) const
+	{
+		return _valid_masks.empty() ? ~0u : _valid_masks[(data - _data_array.data()) / _sector_size];
+	}
+	bool _take_sector(uint8_t* data);
+
 	uint8_t* _read_sector(paddr_t sector_addr);
-	uint8_t* _write_sector(paddr_t sector_addr, const uint8_t* data, bool set_dirty = false);
+	uint8_t* _write_sector(paddr_t sector_addr, const uint8_t* data, bool set_dirty = false, uint32_t valid_mask = ~0u);
 	Victim _allocate_block(paddr_t block_addr);
 
 	paddr_t _get_sector_index(paddr_t paddr) { return _get_block_offset(paddr) / _sector_size; }

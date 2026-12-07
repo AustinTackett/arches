@@ -25,6 +25,7 @@ private:
 
 public:
 	std::atomic_uint units_executing{0};
+	std::atomic_uint pending_kernel_stores{0}; // Host termination bookkeeping; not a barrier or GPU register.
 	cycles_t current_cycle{0};
 
 	Simulator() { _unit_groups.emplace_back(0u, 0u); }

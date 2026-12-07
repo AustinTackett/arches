@@ -28,13 +28,17 @@ struct MemoryRequest
 		AMO_MAXU,
 
 		FCHTHRD,
+		BLOCK_BARRIER,
+		BARRIER_RELEASE,
 	};
 
 	struct Flags
 	{
 		uint8_t omit_cache : 4;
 		uint8_t trigger_prefetch : 1;
-		uint8_t : 3;
+		uint8_t kernel_store : 1;
+		uint8_t writeback : 1; // L2 eviction; DRAM returns an acknowledgment after updating backing data.
+		uint8_t : 1;
 	};
 
 	const static uint MAX_SIZE = CACHE_SECTOR_SIZE;

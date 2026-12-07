@@ -96,6 +96,7 @@ enum class InstrType : uint8_t
 	CUSTOM5,
 	CUSTOM6,
 	CUSTOM7,
+	CUSTOM8,
 
 	NUM_TYPES,
 };
@@ -165,6 +166,7 @@ private:
 		"CUSTOM5",
 		"CUSTOM6",
 		"CUSTOM7",
+		"CUSTOM8",
 	};
 
 	InstructionTypeNameDatabase() = default;

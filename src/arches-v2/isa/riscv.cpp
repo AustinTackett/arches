@@ -566,8 +566,8 @@ InstructionInfo const isa_OP_32_MULDIV[8] = //r.funct3
 //RV64A
 InstructionInfo const isa_AMO[2] = //r.funct3 & 0x1
 {
-	InstructionInfo(0b000,	META_DECL { return isa_AMO_32[instr.r.funct5 >> 2]; }),
-	InstructionInfo(0b001,	META_DECL { return isa_AMO_64[instr.r.funct5 >> 2]; }),
+	InstructionInfo(0b000,	META_DECL { throw std::runtime_error("Only amoadd.d is supported"); return isa_AMO_32[0]; }),
+	InstructionInfo(0b001,	META_DECL { if((instr.data >> 25) != 0 || instr.r.funct3 != 3) throw std::runtime_error("Only unordered amoadd.d is supported"); return isa_AMO_64[0]; }),
 };
 
 InstructionInfo const isa_AMO_32[8] = //r.funct5 >> 2

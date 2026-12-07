@@ -1,4 +1,5 @@
 #include "unit-tp.hpp"
+#include "unit-tile-scheduler.hpp"
 
 namespace Arches {
 namespace Units {
@@ -47,6 +48,9 @@ void UnitTP::reset()
 		thread.int_regs.sp.u64 = 0ull;
 		thread.instr.data = 0;
 		thread.i_buffer.paddr = 0;
+		thread.waiting_for_barrier = false;
+		thread.pending_operations = 0;
+		thread.exit_reported = false;
 
 		for(uint i = 0; i < 32; ++i)
 		{
@@ -85,7 +89,7 @@ void UnitTP::_clear_register_pending(uint thread_id, ISA::RISCV::DstReg dst)
 	if (is_int(dst.type)) thread.int_regs_pending[dst.index] = 0;
 	else                  thread.float_regs_pending[dst.index] = 0;
 
-	if(_check_dependancies(thread_id) == 0)
+	if(thread.pc != 0 && !thread.waiting_for_barrier && _check_dependancies(thread_id) == 0)
 		 _thread_exec_arbiter.add(thread_id);
 }
 
@@ -95,13 +99,26 @@ void UnitTP::_process_load_return(const MemoryReturn& ret)
 	uint ret_thread_id = dst.pop(4);
 	ISA::RISCV::DstReg dst_reg(dst.pop(9));
 	ThreadData& ret_thread = _thread_data[ret_thread_id];
+	if(ret.type == MemoryRequest::Type::BARRIER_RELEASE)
+	{
+		_assert(ret_thread.waiting_for_barrier);
+		ret_thread.waiting_for_barrier = false;
+	}
+	else
+	{
+		_assert(ret_thread.pending_operations > 0);
+		--ret_thread.pending_operations;
+	}
 	for(uint offset = 0, i = 0; offset < ret.size; ++i)
 	{
+		if(!is_int(dst_reg.type) || dst_reg.index != 0)
+            write_register(&ret_thread.int_regs, &ret_thread.float_regs, dst_reg, ret.data + offset);
 		_clear_register_pending(ret_thread_id, dst_reg);
-		write_register(&ret_thread.int_regs, &ret_thread.float_regs, dst_reg, ret.data + offset);
 		offset += size(dst_reg.type);
 		dst_reg.index++;
 	}
+	// A halted thread can become retireable only when an outstanding operation completes.
+	if(ret_thread.pc == 0) _retire_halted_thread(ret_thread_id);
 }
 
 uint8_t UnitTP::_check_dependancies(uint thread_id)
@@ -165,7 +182,8 @@ void UnitTP::_set_dependancies(uint thread_id)
 
 	uint8_t* dst_pending = instr_info.dst_reg_type == ISA::RISCV::RegFile::INT ? thread.int_regs_pending : thread.float_regs_pending;
 	if ((instr_info.encoding == ISA::RISCV::Encoding::B) || (instr_info.encoding == ISA::RISCV::Encoding::S)) return;
-	dst_pending[instr.rd] = (uint8_t)instr_info.instr_type;
+	if(instr_info.dst_reg_type != ISA::RISCV::RegFile::INT || instr.rd != 0)
+        dst_pending[instr.rd] = (uint8_t)instr_info.instr_type;
 }
 
 void UnitTP::_log_instruction_issue(uint thread_id)
@@ -194,6 +212,23 @@ bool UnitTP::_decode(uint thread_id, ISA::RISCV::InstrType& stalling_instr_type,
 {
 	ThreadData& thread = _thread_data[thread_id];
 
+	// A barrier blocks this thread even when the next instruction is independent.
+	if(thread.waiting_for_barrier)
+	{
+		phase = DecodePhase::DATA_HAZARD;
+		stalling_instr_type = ISA::RISCV::InstrType::CUSTOM8;
+		return false;
+	}
+
+	// Drain prior operations before entering the barrier.
+	// Tracking operations separately also covers loads whose destination is x0.
+	if(thread.pending_operations != 0 && thread.instr_info.instr_type == ISA::RISCV::InstrType::CUSTOM8)
+	{
+		phase = DecodePhase::DATA_HAZARD;
+		stalling_instr_type = ISA::RISCV::InstrType::CUSTOM8;
+		return false;
+	}
+
 	//Check for data hazards
 	ISA::RISCV::InstrType type = (ISA::RISCV::InstrType)_check_dependancies(thread_id);
 	if(type != ISA::RISCV::InstrType::NA)
@@ -219,7 +254,8 @@ bool UnitTP::_decode(uint thread_id, ISA::RISCV::InstrType& stalling_instr_type,
 		}
 		else if(thread.instr_info.exec_type == ISA::RISCV::ExecType::MEMORY)
 		{
-			if(thread.int_regs.registers[thread.instr.rs1].u64 < (~0x0ull << 20))
+			if(thread.instr_info.instr_type == ISA::RISCV::InstrType::CUSTOM8 ||
+			   thread.int_regs.registers[thread.instr.rs1].u64 < (~0x0ull << 20))
 			{
 				//check for pipline hazard
 				UnitMemoryBase* mem = (UnitMemoryBase*)_unit_table[(uint)thread.instr_info.instr_type];
@@ -251,15 +287,34 @@ void UnitTP::clock_rise()
 		if (!unit->return_port_read_valid(_tp_index)) continue;
 		SFURequest ret = unit->read_return(_tp_index);
 		uint thread_id = ret.dst.pop(4);
+		_assert(_thread_data[thread_id].pending_operations > 0);
+		--_thread_data[thread_id].pending_operations;
 		ISA::RISCV::DstReg dst_reg(ret.dst.pop(9));
 		_clear_register_pending(thread_id, dst_reg);
+		if(_thread_data[thread_id].pc == 0) _retire_halted_thread(thread_id);
 	}
+}
+
+void UnitTP::_retire_halted_thread(uint thread_id)
+{
+	auto& thread = _thread_data[thread_id];
+	if(thread.pc != 0 || thread.pending_operations != 0 || thread.exit_reported) return;
+	thread.exit_reported = true;
+	if(auto* unit = _unit_table[(uint)ISA::RISCV::InstrType::CUSTOM8])
+		static_cast<UnitThreadScheduler*>(unit)->notify_thread_exit(_tp_index, thread_id);
+	if(++_num_halted_threads == _num_threads) --simulator->units_executing;
 }
 
 void UnitTP::clock_fall()
 {
 	uint thread_id = _thread_exec_arbiter.get_index();
 	if(thread_id == ~0u) thread_id = _last_thread_id;
+	// A halted fallback thread must not be counted as halted again.
+	if(_thread_data[thread_id].pc == 0)
+	{
+		_thread_exec_arbiter.remove(thread_id);
+		return;
+	}
 	ThreadData& thread = _thread_data[thread_id];
 
 	DecodePhase stall_phase;
@@ -295,7 +350,7 @@ void UnitTP::clock_fall()
 	}
 
 	_log_instruction_issue(thread_id);
-	ISA::RISCV::ExecutionItem exec_item = {thread.pc, &thread.int_regs, &thread.float_regs};
+	ISA::RISCV::ExecutionItem exec_item = {thread.pc, &thread.int_regs, &thread.float_regs, _tm_index, _tp_index * _num_threads + thread_id};
 
 	//Execute
 	bool jump = false;
@@ -323,23 +378,41 @@ void UnitTP::clock_fall()
 			req.port = _tp_index;
 
 			_set_dependancies(thread_id);
+			++thread.pending_operations;
 			sfu->write_request(req);
 		} 
 	}
 	else if (thread.instr_info.exec_type == ISA::RISCV::ExecType::MEMORY)
 	{
-		MemoryRequest req = thread.instr_info.generate_request(exec_item, thread.instr);
+		if(thread.instr_info.instr_type == ISA::RISCV::InstrType::ATOMIC &&
+            ((thread.instr.data >> 25) != 0 || ((thread.instr.data >> 12) & 7) != 3))
+            throw std::runtime_error("Only unordered aligned amoadd.d is supported");
+        MemoryRequest req = thread.instr_info.generate_request(exec_item, thread.instr);
+        if(thread.instr_info.instr_type == ISA::RISCV::InstrType::ATOMIC) {
+            if(req.type != MemoryRequest::Type::AMO_ADD || req.size != 8 || req.vaddr % 8 || req.vaddr >= (4ull << 30))
+                throw std::runtime_error("Unsupported global atomic access");
+            req.flags.omit_cache = 2;
+        }
 		if (req.vaddr < (~0x0ull << 20))
 		{
 			_assert(req.vaddr < 4ull * 1024ull * 1024ull * 1024ull);
 			req.dst.push(thread_id, 4);
 			req.port = _tp_index;
 			if(thread.instr_info.instr_type == ISA::RISCV::InstrType::STORE)
-				req.flags.omit_cache = 0b1111;
+			{
+				// Global stores bypass L1 and become visible at the shared L2.
+				req.flags.omit_cache = 0b0010;
+				req.flags.kernel_store = true;
+				simulator->pending_kernel_stores++;
+			}
 			_set_dependancies(thread_id);
 
 			UnitMemoryBase* mem = (UnitMemoryBase*)_unit_table[(uint)thread.instr_info.instr_type];
 			mem->write_request(req);
+			if(thread.instr_info.instr_type == ISA::RISCV::InstrType::CUSTOM8)
+				thread.waiting_for_barrier = true;
+			else if(thread.instr_info.instr_type != ISA::RISCV::InstrType::STORE)
+				++thread.pending_operations;
 		}
 		else
 		{
@@ -367,14 +440,13 @@ void UnitTP::clock_fall()
 	{
 		thread.instr.data = 0;
 		_thread_exec_arbiter.remove(thread_id);
-		if(++_num_halted_threads == _num_threads)
-			--simulator->units_executing;
+		_retire_halted_thread(thread_id);
 	}
 	else
 	{
 		thread.instr.data = reinterpret_cast<uint32_t*>(_cheat_memory)[thread.pc / 4];
 		thread.instr_info = thread.instr.get_info();
-		if(_check_dependancies(thread_id) != 0)
+		if(thread.waiting_for_barrier || _check_dependancies(thread_id) != 0)
 			_thread_exec_arbiter.remove(thread_id);
 	}
 
